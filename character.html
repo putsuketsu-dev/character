@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VTuber Character Controller</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #222;
+            display: flex;
+            justify-content: center; /* 讓畫面置中 */
+            font-family: "Microsoft JhengHei", sans-serif;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+            width: 540px; /* 顯示寬度縮小一半方便預覽，實際解析度仍是1080 */
+            height: 960px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            background: #000;
+        }
+        /* 控制面板樣式 */
+        #ui-layer {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 300px;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            flex-direction: column;
+            padding: 10px;
+            box-sizing: border-box;
+            color: white;
+        }
+        .row {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        button {
+            padding: 8px 12px;
+            background: #444;
+            color: white;
+            border: 1px solid #666;
+            cursor: pointer;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+        button:hover { background: #666; }
+        button:active { background: #888; }
+        .label { font-size: 12px; color: #aaa; width: 100%; text-align: center; margin-bottom: 5px;}
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas" width="1080" height="1920"></canvas>
+
+    <div id="ui-layer">
+        
+        <div class="label">--- 狀態控制 ---</div>
+        <div class="row">
+            <button onclick="setAnim('idle')">待機</button>
+            <button onclick="setAnim('walk')">走路</button>
+            <button onclick="setAnim('attack')">打擊</button>
+            <button onclick="setAnim('happy')">開心</button>
+            <button onclick="setAnim('angry')">生氣</button>
+            <button onclick="setAnim('furious')">發怒</button>
+            <button onclick="toggleTalk()">講話(開關)</button>
+        </div>
+
+        <div class="label">--- 背景與鏡頭 ---</div>
+        <div class="row">
+            <button onclick="changeBg(1)">背景 1</button>
+            <button onclick="changeBg(2)">背景 2</button>
+            <button onclick="setCamera('far')">遠景(全身)</button>
+            <button onclick="setCamera('mid')">近景(半身)</button>
+            <button onclick="setCamera('close')">特寫(臉部)</button>
+        </div>
+
+        <div class="label">--- 角色選擇 ---</div>
+        <div class="row">
+            <button onclick="changeChar(1)">角色 1</button>
+            <button onclick="changeChar(2)">角色 2</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // 遊戲狀態變數
+    let currentBg = 1;
+    let currentCharId = 1;
+    let currentAnim = 'idle'; // idle, walk, attack, happy, angry, furious
+    let isTalking = false;
+    let talkFrame = 0; // 用來切換張嘴閉嘴
+    
+    // 鏡頭設定
+    let cameraScale = 1.0;
+    let cameraY = 0;
+    let targetScale = 1.0;
+    let targetY = 0;
+
+    // 圖片快取
+    const images = {};
+
+    // 載入圖片的輔助函式
+    function loadImage(name, src) {
+        if (!images[name]) {
+            const img = new Image();
+            img.src = src;
+            images[name] = img;
+        }
+        return images[name];
+    }
+
+    // --- 控制指令函式 (給按鈕呼叫) ---
+
+    function setAnim(animName) {
+        currentAnim = animName;
+        isTalking = false; // 切換動作時停止講話
+    }
+
+    function toggleTalk() {
+        isTalking = !isTalking;
+        currentAnim = 'idle'; // 講話通常是在待機狀態
+    }
+
+    function changeBg(num) {
+        currentBg = num;
+    }
+
+    function changeChar(num) {
+        currentCharId = num;
+    }
+
+    function setCamera(type) {
+        // 設定縮放倍率與 Y 軸偏移 (根據你的素材中心點可能需要微調)
+        if (type === 'far') {
+            targetScale = 1.0; // 全身
+            targetY = 0;
+        } else if (type === 'mid') {
+            targetScale = 1.6; // 半身
+            targetY = 400;     // 往下移一點
+        } else if (type === 'close') {
+            targetScale = 2.5; // 特寫
+            targetY = 700;     // 對準頭部
+        }
+    }
+
+    // --- 遊戲主迴圈 (每一幀執行) ---
+
+    let lastTime = 0;
+    function gameLoop(timestamp) {
+        // 1. 清空畫面
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 2. 繪製背景 (背景不受鏡頭縮放影響，或者你可以讓它跟著動)
+        let bgImg = loadImage(`bg${currentBg}`, `bg${currentBg}.png`);
+        if (bgImg.complete && bgImg.naturalWidth !== 0) {
+            ctx.drawImage(bgImg, 0, 0, 1080, 1920);
+        } else {
+            // 預設背景色
+            ctx.fillStyle = "#333";
+            ctx.fillRect(0, 0, 1080, 1920);
+        }
+
+        // 3. 處理鏡頭平滑移動 (Lerp)
+        cameraScale += (targetScale - cameraScale) * 0.1;
+        cameraY += (targetY - cameraY) * 0.1;
+
+        ctx.save(); // 儲存畫布狀態
+        
+        // 鏡頭變換矩陣：移到中心 -> 縮放 -> 移回來 -> Y軸偏移
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.scale(cameraScale, cameraScale);
+        ctx.translate(-canvas.width / 2, -canvas.height / 2);
+        ctx.translate(0, cameraY);
+
+        // 4. 決定要畫哪一張角色圖
+        let charFilename = `char${currentCharId}_${currentAnim}.png`;
+        
+        // 如果正在講話，切換嘴型
+        if (isTalking) {
+            // 每 100ms 切換一次嘴型
+            let frame = Math.floor(timestamp / 150) % 2; 
+            charFilename = `char${currentCharId}_talk_${frame}.png`;
+        }
+
+        let charImg = loadImage(charFilename, charFilename);
+        
+        // 繪製角色 (置中繪製)
+        // 假設素材是 1080x1920 滿版的，如果不滿版請自行調整 x, y
+        if (charImg.complete && charImg.naturalWidth !== 0) {
+            ctx.drawImage(charImg, 0, 0, 1080, 1920);
+        } else {
+            // 如果讀不到圖，畫一個方塊代替
+            ctx.fillStyle = isTalking ? "yellow" : "cyan";
+            // 根據動作變色
+            if(currentAnim === 'angry') ctx.fillStyle = "red";
+            if(currentAnim === 'attack') ctx.fillStyle = "orange";
+            
+            ctx.fillRect(340, 400, 400, 1100); // 假人位置
+            
+            // 標示文字
+            ctx.fillStyle = "black";
+            ctx.font = "50px Arial";
+            ctx.fillText(isTalking ? "Talking..." : currentAnim, 400, 600);
+        }
+
+        ctx.restore(); // 還原畫布狀態，以免 UI 被縮放
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // 啟動遊戲
+    requestAnimationFrame(gameLoop);
+
+</script>
+
+</body>
+</html>
